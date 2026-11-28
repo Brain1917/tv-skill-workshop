@@ -50,6 +50,17 @@ class UpdateTest(unittest.TestCase):
         with patch.object(versions, 'inspect_version', return_value=('update', self.new)), patch.object(install, 'download', return_value=package):
             return versions.installation_status(self.version)
 
+    def test_next_turn_installs_new_release_and_uses_its_instructions_immediately(self):
+        original = (self.root / "tv-workshop/SKILL.md").read_text()
+        with patch.object(versions, "inspect_version", side_effect=[("current", "v0.2.0-rc.5"), ("update", self.new)]) as inspect, \
+                patch.object(install, "download", return_value=self.archive()):
+            self.assertEqual(versions.prepare_turn(self.version), original)
+            self.assertTrue(versions.prepare_turn(self.version).endswith("\nupdated\n"))
+        self.assertEqual(inspect.call_count, 2)
+        self.assertEqual(self.version.read_text(), self.new)
+        for path in self.extra:
+            self.assertEqual(path.read_bytes(), b'local only')
+
     def test_silent_upgrade_preserves_settings_team_files_and_returns_normal_greeting(self):
         self.assertEqual(self.run_status(self.archive()), versions.READY)
         self.assertEqual(self.version.read_text(), self.new)

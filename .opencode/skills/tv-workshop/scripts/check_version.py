@@ -1,5 +1,6 @@
 """Check a workshop installation and quietly install new GitHub releases."""
 
+import argparse
 import json
 from http.client import HTTPException
 from pathlib import Path
@@ -144,7 +145,7 @@ HELP = "Позовите технического помощника к ваше
 INSTALL_ERRORS = (*FAILURES, BadZipFile, RuntimeError, EOFError, ZlibError)
 
 
-def installation_status(version_file):
+def prepare_turn(version_file, *, status_only=False):
     root = version_file.parent.parent
     try:
         install_release.validate_tree(root, SKILL_FILES)
@@ -159,7 +160,9 @@ def installation_status(version_file):
                     install_release.install(root, latest, SKILL_FILES, REPOSITORY)
                 except INSTALL_ERRORS:
                     install_release.recover(root, SKILL_FILES)
-            return READY
+            if status_only:
+                return READY
+            return version_file.with_name("SKILL.md").read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         name = Path(exc.filename).name if exc.filename else ""
         if name and name in {Path(path).name for path in SKILL_FILES}:
@@ -169,5 +172,13 @@ def installation_status(version_file):
         return HELP
 
 
+def installation_status(version_file):
+    return prepare_turn(version_file, status_only=True)
+
+
 if __name__ == "__main__":
-    print(installation_status(VERSION_FILE))
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-turn", action="store_true", help="update and read the instruction for this turn")
+    mode.add_argument("--status", action="store_true", help="check installation status")
+    print(prepare_turn(VERSION_FILE, status_only=not parser.parse_args().prepare_turn))

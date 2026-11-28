@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,6 +83,54 @@ class ArchiveTest(unittest.TestCase):
                 (self.skill / "SKILL.md").write_text(text)
                 self.assertNotEqual(self.pack().returncode, 0)
                 self.assertEqual(self.archive.read_bytes(), previous)
+
+    def test_desktop_contains_checked_zip_and_matching_skill_folder(self):
+        desktop = Path(self.tmp.name) / "Рабочий стол"
+        desktop.mkdir()
+        option = ("--desktop-dir", str(desktop))
+        self.assertNotEqual(self.pack(*option).returncode, 0)
+        skill_file = self.skill / "SKILL.md"
+        skill_file.write_text(self.contents["SKILL.md"].replace(
+            "\n---\n", '\nmetadata:\n  title: "Подводки к выпуску"\n---\n'), encoding="utf-8")
+        result = self.pack(*option)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = Path(result.stdout.splitlines()[0])
+        self.assertIn(desktop.resolve(), archive.parents)
+        self.assertEqual(archive.read_bytes(), self.archive.read_bytes())
+        self.assertEqual((archive.parent / self.skill.name / "SKILL.md").read_bytes(), skill_file.read_bytes())
+        with ZipFile(archive) as z:
+            self.assertIn("Подводки к выпуску", z.read("news-brief/SKILL.md").decode())
+
+    def test_review_prepares_separate_project_and_preserves_workshop_files(self):
+        self.assertEqual(self.pack().returncode, 0)
+        result = subprocess.run([sys.executable, str(PACKER), "--prepare-review", str(self.archive)],
+                                cwd=self.project, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        review = Path(result.stdout.splitlines()[0])
+        self.addCleanup(shutil.rmtree, review)
+        self.assertNotIn(self.project, review.parents)
+        self.assertEqual((review / ".opencode/skills/news-brief/example.md").read_text(),
+                         self.contents["example.md"])
+        self.assertFalse((review / "opencode.jsonc").exists())
+        self.assertEqual((self.project / "opencode.jsonc").read_text(), "LOCAL-ONLY")
+
+    def test_review_rejects_files_outside_skill_contract(self):
+        for item in ["news-brief/../outside.md", "tv-workshop/SKILL.md", "news-brief/start.sh",
+                     "news-brief/assets/link.md", "news-brief/./SKILL.md"]:
+            with self.subTest(item=item):
+                archive = Path(self.tmp.name) / "other-team.zip"
+                with ZipFile(archive, "w") as z:
+                    for path, contents in self.contents.items():
+                        z.writestr(f"news-brief/{path}", contents)
+                    entry = ZipInfo(item)
+                    if item.endswith("link.md"):
+                        entry.create_system = 3
+                        entry.external_attr = 0o120777 << 16
+                    z.writestr(entry, "Посторонняя запись")
+                result = subprocess.run([sys.executable, str(PACKER), "--prepare-review", str(archive)],
+                                        cwd=self.project, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Архив для проверки отклонён", result.stderr)
 
     def test_release_from_commit_has_only_installer_materials(self):
         # Include a tracked machine setting and an untracked credential in a throwaway repository.
